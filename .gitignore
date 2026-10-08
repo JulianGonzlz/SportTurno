@@ -1,0 +1,23 @@
+# Reglas generales del repositorio. Valen para todas las carpetas
+# (sportturno-api, sportturno-app y sportturno-db). Cada proyecto puede sumar
+# las suyas en su propio .gitignore.
+
+# Secretos y configuración de cada máquina: NUNCA se suben.
+# El .env.example sí se versiona: es la plantilla, sin valores reales.
+.env
+.env.*
+!.env.example
+
+# Dependencias: se reinstalan con "npm install".
+node_modules/
+
+# Carpetas generadas al compilar o exportar.
+dist/
+build/
+web-build/
+.expo/
+
+# Registros y archivos del sistema o del editor.
+*.log
+.DS_Store
+Thumbs.db

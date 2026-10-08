@@ -1,0 +1,11 @@
+# Copias de la base (pueden tener datos reales de usuarios): no se suben.
+# Los .sql de db/init y db/migraciones SÍ se versionan.
+*.dump
+*.backup
+*.sql.gz
+backups/
+
+# Por si alguna vez se guardan los datos de Postgres en una carpeta local
+# en vez de en un volumen de Docker.
+data/
+pgdata/

@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: sportturno-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sportturno
+      POSTGRES_PASSWORD: sportturno_dev   # solo para desarrollo local
+      POSTGRES_DB: sportturno
+      TZ: America/Argentina/Buenos_Aires
+    ports:
+      - "5432:5432"
+    volumes:
+      - sportturno_data:/var/lib/postgresql/data
+      # Los .sql de esta carpeta se ejecutan en orden alfabético,
+      # SOLO la primera vez que se crea el volumen.
+      - ./db/init:/docker-entrypoint-initdb.d
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: sportturno-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@sportturno.local
+      PGADMIN_DEFAULT_PASSWORD: admin
+      # pgAdmin rechaza por defecto los emails con dominio ".local";
+      # esto lo habilita para poder usar el usuario de arriba.
+      PGADMIN_CONFIG_ALLOW_SPECIAL_EMAIL_DOMAINS: "['local']"
+    ports:
+      - "5050:80"
+    depends_on:
+      - db
+
+volumes:
+  sportturno_data:
