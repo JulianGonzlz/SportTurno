@@ -122,6 +122,9 @@ CREATE TABLE miembros_equipo (
     PRIMARY KEY (equipo_id, usuario_id)
 );
 
+-- Para listar rápido "mis equipos"
+CREATE INDEX idx_miembros_equipo_usuario ON miembros_equipo (usuario_id);
+
 -- ---------------------------------------------------------------------
 -- PARTIDOS (privados o públicos)
 -- Opción B: el partido puede existir ANTES de tener la cancha reservada.
@@ -150,7 +153,18 @@ CREATE TABLE partidos (
                          DEFAULT substr(md5(random()::text || clock_timestamp()::text), 1, 10),
     creado_en            TIMESTAMP NOT NULL DEFAULT now(),
     -- Un partido solo puede marcarse como jugado si tuvo cancha reservada
-    CHECK (estado <> 'jugado' OR reserva_id IS NOT NULL)
+    CHECK (estado <> 'jugado' OR reserva_id IS NOT NULL),
+    -- Un partido entre equipos necesita equipo local, cupo par (cada equipo
+    -- aporta la mitad) y un rival distinto del local.
+    CONSTRAINT partidos_entre_equipos
+        CHECK (
+            modo <> 'equipo_vs_equipo'
+            OR (
+                equipo_local_id IS NOT NULL
+                AND cupo_maximo % 2 = 0
+                AND equipo_rival_id IS DISTINCT FROM equipo_local_id
+            )
+        )
 );
 
 CREATE INDEX idx_partidos_publicos
@@ -168,17 +182,44 @@ CREATE TABLE participantes_partido (
 );
 
 -- ---------------------------------------------------------------------
--- Control de cupo: nunca más confirmados que cupo_maximo.
+-- DESAFÍOS ("busco rival")
+-- Un equipo desafía a un partido que busca rival. El capitán local acepta uno.
+--   pendiente -> aceptado | rechazado | retirado
+-- ---------------------------------------------------------------------
+CREATE TABLE desafios (
+    id          INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    partido_id  INT       NOT NULL REFERENCES partidos(id) ON DELETE CASCADE,
+    equipo_id   INT       NOT NULL REFERENCES equipos(id)  ON DELETE CASCADE,
+    estado      TEXT      NOT NULL DEFAULT 'pendiente'
+                CHECK (estado IN ('pendiente', 'aceptado', 'rechazado', 'retirado')),
+    creado_en   TIMESTAMP NOT NULL DEFAULT now(),
+    -- Un equipo tiene a lo sumo un desafío por partido
+    UNIQUE (partido_id, equipo_id)
+);
+
+-- Un partido tiene a lo sumo UN desafío aceptado. Si dos se aceptan a la vez,
+-- la base deja pasar uno solo.
+CREATE UNIQUE INDEX desafios_un_aceptado_por_partido
+    ON desafios (partido_id)
+    WHERE estado = 'aceptado';
+
+-- ---------------------------------------------------------------------
+-- Control de cupo: nunca más confirmados que cupo_maximo y, en un partido
+-- entre equipos, nunca más confirmados de un equipo que la mitad del cupo.
 -- El FOR UPDATE bloquea el partido, así que si dos personas intentan
 -- entrar al último lugar a la vez, la segunda espera y es rechazada.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION validar_cupo_partido() RETURNS trigger AS $$
 DECLARE
     v_cupo        INT;
+    v_modo        TEXT;
+    v_local       INT;
+    v_rival       INT;
     v_confirmados INT;
 BEGIN
     IF NEW.estado = 'confirmado' THEN
-        SELECT cupo_maximo INTO v_cupo
+        SELECT cupo_maximo, modo, equipo_local_id, equipo_rival_id
+        INTO v_cupo, v_modo, v_local, v_rival
         FROM partidos
         WHERE id = NEW.partido_id
         FOR UPDATE;
@@ -191,6 +232,27 @@ BEGIN
 
         IF v_confirmados >= v_cupo THEN
             RAISE EXCEPTION 'El partido ya completó su cupo';
+        END IF;
+
+        IF v_modo = 'equipo_vs_equipo' THEN
+            -- Cada jugador entra por uno de los dos equipos del partido.
+            IF NEW.equipo_id IS NULL
+               OR (NEW.equipo_id IS DISTINCT FROM v_local AND NEW.equipo_id IS DISTINCT FROM v_rival) THEN
+                RAISE EXCEPTION 'El jugador tiene que anotarse con uno de los dos equipos del partido'
+                    USING ERRCODE = 'ST003';
+            END IF;
+
+            SELECT count(*) INTO v_confirmados
+            FROM participantes_partido
+            WHERE partido_id = NEW.partido_id
+              AND estado = 'confirmado'
+              AND equipo_id = NEW.equipo_id
+              AND usuario_id <> NEW.usuario_id;
+
+            IF v_confirmados >= v_cupo / 2 THEN
+                RAISE EXCEPTION 'El equipo ya completó su mitad del cupo'
+                    USING ERRCODE = 'ST002';
+            END IF;
         END IF;
     END IF;
     RETURN NEW;

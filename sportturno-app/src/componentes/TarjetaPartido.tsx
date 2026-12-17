@@ -44,6 +44,32 @@ export function TarjetaPartido({
   // Sin lugares para ofrecer: el cartelito va en gris en vez de verde.
   const completo = cancelado || partido.lugaresLibres === 0;
 
+  // Partido entre equipos ("busco rival"): se muestra quién juega contra quién.
+  if (partido.modo === 'equipo_vs_equipo' && partido.equipoLocal) {
+    const conRival = partido.equipoRival !== null;
+    return (
+      <Pressable style={[estilos.tarjeta, cancelado && estilos.tarjetaCancelada]} onPress={onPress}>
+        <View style={estilos.encabezado}>
+          <Text style={estilos.cuando}>
+            {diaDeTurno(partido.fechaHora)} · {horaDeTurno(partido.fechaHora)}
+          </Text>
+          <Text style={[estilos.lugares, cancelado || conRival ? estilos.lugaresCompleto : estilos.lugaresLibres]}>
+            {cancelado ? 'Cancelado' : conRival ? 'Con rival' : 'Busca rival'}
+          </Text>
+        </View>
+
+        <Text style={estilos.deporte}>
+          {partido.equipoLocal.nombre} vs {partido.equipoRival ? partido.equipoRival.nombre : '¿?'}
+        </Text>
+        <Text style={estilos.detalle}>
+          {nombreDeporte(partido.deporte)} · {partido.cupoPorEquipo} por equipo · {nombreNivel(partido.nivel)}
+        </Text>
+        <Text style={estilos.detalle}>{textoCancha(partido)}</Text>
+        {etiqueta ? <Text style={estilos.etiqueta}>{etiqueta}</Text> : null}
+      </Pressable>
+    );
+  }
+
   return (
     <Pressable style={[estilos.tarjeta, cancelado && estilos.tarjetaCancelada]} onPress={onPress}>
       <View style={estilos.encabezado}>

@@ -36,6 +36,15 @@ export function diaDeTurno(textoApi: string): string {
   return `${DIAS_CORTOS[diaSemana]} ${dia}/${mes}`;
 }
 
+// "2026-10-10T20:00:00" -> "sábado 10/10" (para armar frases)
+export function diaLargoDeTurno(textoApi: string): string {
+  const anio = Number(textoApi.slice(0, 4));
+  const mes = Number(textoApi.slice(5, 7));
+  const dia = Number(textoApi.slice(8, 10));
+  const diaSemana = new Date(Date.UTC(anio, mes - 1, dia)).getUTCDay();
+  return `${NOMBRES_DIAS[diaSemana].toLowerCase()} ${dia}/${mes}`;
+}
+
 function dosCifras(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
 }

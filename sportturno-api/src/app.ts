@@ -7,7 +7,8 @@ import { authRutas, yoRutas } from "./modulos/auth/auth.rutas";
 import { canchasDeDuenoRutas } from "./modulos/canchas-dueno/canchas-dueno.rutas";
 import { canchasRutas } from "./modulos/canchas/canchas.rutas";
 import { complejosRutas } from "./modulos/complejos/complejos.rutas";
-import { partidosRutas } from "./modulos/partidos/partidos.rutas";
+import { equiposRutas } from "./modulos/equipos/equipos.rutas";
+import { invitacionesRutas, partidosRutas, usuariosRutas } from "./modulos/partidos/partidos.rutas";
 import { reservasDeDuenoRutas, reservasRutas } from "./modulos/reservas/reservas.rutas";
 
 // Mensajes de validación en español.
@@ -43,6 +44,12 @@ app.use("/reservas", reservasRutas);
 // --- Partidos: rutas públicas y protegidas mezcladas ---
 // Cada ruta lleva su propio middleware (ver partidos.rutas.ts).
 app.use("/partidos", partidosRutas);
+// Invitaciones a partidos: mis invitaciones y la búsqueda de a quién invitar.
+app.use("/invitaciones", invitacionesRutas);
+app.use("/usuarios", usuariosRutas);
+
+// Equipos: todas sus rutas piden token (ver equipos.rutas.ts).
+app.use("/equipos", equiposRutas);
 
 // --- Panel del dueño (con token Y rol dueño) ---
 // Todo lo que empieza con /dueno pasa primero por estos dos chequeos, así

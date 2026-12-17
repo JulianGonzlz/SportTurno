@@ -2,6 +2,7 @@ import { Tabs } from 'expo-router/js-tabs';
 import { SymbolView } from 'expo-symbols';
 
 import { colores } from '@/colores';
+import { useInvitaciones } from '@/contexto/Invitaciones';
 import { useSesion } from '@/contexto/Sesion';
 
 // Pestañas de abajo. Los paréntesis de la carpeta "(tabs)" hacen que no
@@ -9,6 +10,7 @@ import { useSesion } from '@/contexto/Sesion';
 export default function LayoutPestanas() {
   const { usuario } = useSesion();
   const esDueno = usuario?.rol === 'dueno';
+  const { total: invitaciones } = useInvitaciones();
 
   return (
     <Tabs screenOptions={{ tabBarActiveTintColor: colores.primario }}>
@@ -35,6 +37,9 @@ export default function LayoutPestanas() {
         name="partidos"
         options={{
           title: 'Partidos',
+          // Un número sobre el ícono cuando hay invitaciones sin responder
+          // (a partidos y a equipos).
+          tabBarBadge: invitaciones > 0 ? invitaciones : undefined,
           tabBarIcon: ({ color, size }) => (
             <SymbolView
               name={{ ios: 'sportscourt', android: 'sports_soccer', web: 'sports_soccer' }}

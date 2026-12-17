@@ -217,11 +217,9 @@ expande a otro país, hay que migrar las columnas a `TIMESTAMPTZ`.
 
 - Solo el modo `jugadores_sueltos`. No entran: `equipo_vs_equipo`, equipos,
   invitaciones, notificaciones, mapa de partidos ni división de pagos.
-- El código de invitación se genera al crear el partido (lo hace la base),
-  pero todavía no se usa ni se devuelve en la API.
-- **Un partido privado hoy solo lo ve su creador.** La regla es "el creador y
-  sus participantes", pero hasta que existan las invitaciones nadie más puede
-  entrar. Para cualquier otro responde 404, igual que si no existiera.
+- En esta primera mitad el código de invitación se generaba pero no se usaba,
+  y un partido privado solo lo veía su creador. Las dos cosas cambiaron con
+  las invitaciones (ver "Partidos, segunda mitad: invitaciones").
 - No hizo falta cambiar el esquema: alcanzaron las tablas `partidos` y
   `participantes_partido` tal como estaban. No hubo migración.
 
@@ -298,8 +296,7 @@ expande a otro país, hay que migrar las columnas a `TIMESTAMPTZ`.
   por el creador. Hoy un partido viejo queda `abierto` o `completo` para
   siempre (deja de listarse porque ya empezó). La base exige una reserva
   enlazada para marcarlo `jugado`.
-- Invitaciones (link con código y por usuario): sin ellas un partido privado
-  no sirve para jugar con otros.
+- Invitaciones: hechas en la segunda mitad (por código y por usuario).
 - Plazo mínimo para bajarse de un partido.
 - Avisar a los anotados cuando el creador cancela (notificaciones).
 - Editar un partido (hora, cupo, cancha): hoy hay que cancelarlo y crear otro.
@@ -352,3 +349,277 @@ expande a otro país, hay que migrar las columnas a `TIMESTAMPTZ`.
   ver "no existe". Uno privado sigue respondiendo 404 a quien no participa.
 - Los cancelados quedan en "Mis partidos" para siempre. **Pendiente:**
   ocultarlos pasado un tiempo.
+
+## Partidos, segunda mitad: invitaciones (8 de octubre de 2026)
+
+### Alcance
+
+- Entran: invitar por código, invitar a un usuario registrado, aceptar o
+  rechazar, "Mis invitaciones" y sacar a un participante.
+- No entran: invitar a un equipo, equipos, "busco rival", notificaciones,
+  marcar "jugado", editar partidos, mapa de partidos ni pagos.
+- **No hubo cambios de esquema.** Alcanzaron `partidos.codigo_invitacion` y
+  los estados `invitado` / `confirmado` / `rechazado` de
+  `participantes_partido`.
+
+### Reglas
+
+- **Solo el creador invita**, saca participantes, ve el código y lo cambia.
+  Para cualquier otro esas rutas responden **404** ("Partido no
+  encontrado"), sea el partido público o privado: es lo mismo que ya hacían
+  cancelar y vincular.
+- **Solo los `confirmado` ocupan lugar.** Un `invitado` no cuenta para el
+  cupo hasta que acepta.
+- **Invitar por usuario** deja a la persona en `invitado`. No se puede
+  invitar a uno mismo (400), a alguien ya anotado (409) ni dos veces (409).
+  Con el partido cancelado, completo o empezado, 409. Hasta 20 invitaciones
+  sin responder por partido (`MAXIMO_INVITACIONES_PENDIENTES`).
+- **Aceptar** pasa a `confirmado` si queda lugar; si el partido se completó
+  mientras tanto, 409 y la invitación sigue pendiente. **Rechazar** pasa a
+  `rechazado`.
+- En un partido público, un invitado también puede tocar "Anotarme": es lo
+  mismo que aceptar.
+- **El código anota directo como `confirmado`**, sin invitación previa y sin
+  importar si el partido es público o privado. Con el partido completo,
+  cancelado o empezado, 409. Quien ya estaba anotado recibe el partido (200),
+  no un error.
+- **Quién ve un partido privado:** el creador, los `confirmado` y los
+  `invitado`. Un `rechazado` o un tercero, 404.
+- **Qué ve cada uno en el detalle:** todos ven los nombres de los
+  confirmados. El creador ve además el id de cada uno (lo necesita para
+  sacarlo) y la lista de invitados sin responder. Los rechazados no se
+  muestran.
+- **Buscar usuarios** (`GET /usuarios/buscar?q=`): devuelve solo `id` y
+  `nombre`, con 3 letras como mínimo, 10 resultados como máximo y sin quien
+  busca. Los comodines `%` y `_` se buscan como letras comunes. Cualquier
+  persona con cuenta puede buscar por nombre a cualquier otra.
+- `GET /invitaciones/mias`: invitaciones sin responder a partidos futuros y
+  no cancelados. Uno que se completó sigue apareciendo, marcado completo.
+
+### Sacar a un participante
+
+- El creador puede sacar a un `confirmado` (nunca a sí mismo). Queda en
+  estado **`rechazado`**.
+- **Un `rechazado` no puede volver por su cuenta**: ni con "Anotarme" (409)
+  ni con el código (404, el mismo mensaje que un código que no existe). Para
+  que vuelva, el creador lo tiene que **invitar de nuevo**. Cambiar el código
+  no hace falta.
+- **Efecto secundario conocido:** la base no distingue "rechacé la
+  invitación" de "me sacaron". Quien rechazó por su cuenta tampoco puede
+  entrar después sin que lo vuelvan a invitar. Para separarlos haría falta un
+  estado nuevo (con migración).
+- Quien **se baja solo** no queda `rechazado` (se borra su fila): puede
+  volver a anotarse o entrar con el código.
+- No se puede retirar una invitación pendiente: solo se saca a confirmados.
+  **Pendiente.**
+
+### Código de invitación
+
+- 10 caracteres hexadecimales (más de un billón de combinaciones), únicos:
+  lo exige la base. Se mantuvo el formato.
+- **Lo genera la API con `crypto.randomBytes`**, al crear el partido y al
+  cambiarlo. El valor por defecto de la base (`md5(random())`) queda solo
+  como respaldo: no es una fuente segura.
+- Solo se devuelve al creador, en `GET /partidos/:id/codigo`. No aparece en
+  ninguna otra respuesta.
+- Se acepta en mayúsculas o minúsculas, y con espacios alrededor.
+- **Cambiar el código** (`.../codigo/regenerar`) hace que el anterior deje de
+  servir en el acto. Los que ya entraron siguen anotados.
+- Un código que no existe, uno mal escrito y uno que esa persona no puede
+  usar responden lo mismo: 404 "El código no es válido".
+
+### Límite de intentos
+
+- `POST /partidos/codigo/entrar` cuenta los intentos **fallidos** (código
+  que no sirve): 5 por usuario y 20 por IP cada 15 minutos. Pasado el
+  límite responde **429**, aunque el código siguiente sea bueno.
+- "Partido completo" o "cancelado" no cuentan como fallo: el código era
+  válido.
+- Es un contador hecho a mano, **en memoria** (`middlewares/intentos.ts`),
+  sin librerías. Límites conocidos, **pendientes** antes de publicar:
+  se pierde al reiniciar la API; no sirve con más de una copia de la API
+  corriendo; y detrás de un proxy hay que configurar `trust proxy` en
+  Express para que la IP sea la del usuario y no la del proxy.
+
+### Cupo y concurrencia
+
+- Aceptar una invitación y entrar con el código pasan por el mismo camino
+  que "Anotarme": bloquean el partido, cuentan, confirman y recalculan el
+  estado, todo en una transacción.
+- El trigger de la base también revisa el cupo cuando una fila pasa de
+  `invitado` a `confirmado` (es un UPDATE, no un alta). Se probó sin la API,
+  con tres sesiones aceptando a la vez: entró una sola.
+
+### App
+
+- En el detalle, el creador tiene "Invitar" (compartir el código con el menú
+  del teléfono, o buscar un jugador), "Cambiar el código de invitación" y un
+  botón "Sacar" junto a cada jugador.
+- "Tengo un código" está en la pestaña Partidos. Sin sesión pide iniciar
+  sesión y vuelve.
+- "Invitaciones" es la tercera vista de la pestaña Partidos. El número de
+  pendientes aparece sobre el ícono de la pestaña y en el título de la vista.
+- Las invitaciones se piden al abrir la app, al volver a ella desde otra y al
+  entrar a la vista.
+- **Límite conocido:** no hay notificaciones. La persona se entera de una
+  invitación recién cuando abre la app.
+
+### Pendientes
+
+- **Abrir un enlace desde WhatsApp (deep link).** Hoy el código se pega a
+  mano. Qué haría falta:
+  - *En la app:* que "Tengo un código" lea el código de la dirección
+    (`/partido/codigo?codigo=...`) y lo complete solo. Con Expo Router la
+    ruta ya existe; falta leer el parámetro.
+  - *En Expo Go:* los enlaces son del tipo `exp://IP:8081/--/partido/codigo`
+    y cambian con cada red. Sirven para probar, no para compartir, y
+    WhatsApp no los muestra como enlace.
+  - *En una versión publicada:* el esquema propio (`sportturnoapp://`, ya
+    declarado en `app.json`) abre la app, pero WhatsApp tampoco lo convierte
+    en enlace tocable. Para un enlace `https://` hace falta un dominio
+    propio con los archivos de verificación (`apple-app-site-association`
+    para iOS y `assetlinks.json` para Android), declararlo en `app.json`
+    (`associatedDomains` e `intentFilters`) y una compilación propia de la
+    app (no funciona en Expo Go). Además, una página web en ese dominio para
+    quien todavía no tiene la app instalada.
+- Notificaciones cuando te invitan, cuando aceptan o cuando te sacan.
+- Distinguir "rechazó" de "lo sacaron" (ver arriba).
+- Retirar una invitación pendiente.
+- Que el creador vea quién rechazó.
+- Límite de intentos compartido y persistente (ver arriba).
+
+## Equipos y "busco rival" (8 de octubre de 2026)
+
+### Alcance
+
+- Entran: crear equipos, invitar jugadores (aceptan o rechazan), publicar
+  "busco rival", desafiar, aceptar un desafío, y anotarse cada uno con su
+  equipo.
+- No entran: invitar a un equipo entero a un partido privado, cerrar o
+  renombrar equipos, notificaciones, rankings, marcar "jugado", editar
+  partidos, mapa de partidos ni pagos.
+
+### Cambios de esquema (migración 003)
+
+- **Tabla nueva `desafios`**: partido, equipo y estado (`pendiente`,
+  `aceptado`, `rechazado`, `retirado`). A lo sumo una fila por equipo y por
+  partido, y a lo sumo **un desafío aceptado por partido** (índice único).
+- **Regla en `partidos`** (`partidos_entre_equipos`): un partido entre
+  equipos tiene que tener equipo local, cupo par y un rival distinto del
+  local.
+- **El trigger de cupo (`validar_cupo_partido`) ahora también limita la
+  mitad de cada equipo.** En un partido entre equipos rechaza a un jugador
+  que no entra por uno de los dos equipos, y a uno que supera la mitad del
+  cupo de su equipo. El cupo total sigue como antes.
+- Un índice en `miembros_equipo(usuario_id)`, para listar "mis equipos".
+- Aplicar: `Get-Content db\migraciones\003_equipos_y_desafios.sql | docker exec -i sportturno-db psql -U sportturno -d sportturno`
+
+### Equipos
+
+- **El capitán es quien creó el equipo**, y no cambia. Solo él invita, saca
+  jugadores, publica "busco rival" y desafía. Para cualquier otro esas
+  acciones responden **404**.
+- Un equipo es de un solo deporte, que no se puede cambiar.
+- Miembros con tres estados: `invitado`, `aceptado` y `rechazado`. Las
+  reglas de invitación son las mismas que en los partidos: no a uno mismo
+  (400), no dos veces (409), y quien había rechazado vuelve a `invitado`.
+- **Quién ve un equipo:** sus miembros y sus invitados pendientes. Para
+  cualquier otro, 404. De cada jugador se muestra solo el nombre; el capitán
+  ve además los ids (para poder sacarlos) y los invitados sin responder.
+- **Sacar a un miembro** lo deja `rechazado`: para volver, el capitán lo
+  invita de nuevo. **Salirse** borra la fila: puede volver si lo invitan.
+- **El capitán no puede salirse.** Cerrar un equipo queda fuera de esta
+  etapa.
+- **Quien deja un equipo (se va o lo sacan) se baja solo de los partidos por
+  jugarse** en los que estaba anotado con ese equipo.
+- Topes, en constantes de `equipos.rutas.ts`: 5 equipos creados por usuario,
+  20 miembros por equipo y 20 invitaciones sin responder por equipo.
+
+### "Busco rival"
+
+- Es un partido con modo `equipo_vs_equipo`, creado con el mismo
+  `POST /partidos`. Lo publica el capitán con uno de sus equipos, del mismo
+  deporte. **Siempre es público.**
+- **`cupoMaximo` es el TOTAL de jugadores y tiene que ser par**: cada equipo
+  aporta la mitad. Lo valida la API (400) y también la base. Con cancha, el
+  total no puede superar los jugadores de la cancha.
+- **No anota a nadie al crearlo.** El capitán se anota después, como
+  cualquier jugador de su equipo. Si lo hace, no puede bajarse (es quien
+  creó el partido): si no juega, lo cancela.
+- `GET /partidos` tiene un filtro `modo`. **Sin `modo` devuelve los de
+  jugadores sueltos**, que es lo que devolvía antes: nada de lo anterior
+  cambia. Con `modo=equipo_vs_equipo` devuelve los abiertos, tengan o no
+  rival todavía.
+- **Un equipo no puede tener dos partidos a la misma hora** (como local o
+  como rival; los cancelados no cuentan). Se revisa al publicar, al desafiar
+  y al aceptar. Solo se compara la hora exacta de inicio.
+- En este modo **no aplican** el código de invitación, la invitación por
+  usuario, "entrar con código" ni "sacar a un participante": responden 409
+  ("Este partido se juega entre equipos: entrá con tu equipo").
+- Vincular una reserva y cancelar funcionan igual que antes. La regla de
+  cupo contra la cancha usa el cupo total. Al cancelar, los desafíos
+  pendientes pasan a rechazados.
+
+### Desafíos: cómo se acepta (decisión que estaba abierta)
+
+- **El capitán de otro equipo desafía; el capitán local elige uno.** No hay
+  aceptación automática ni "el primero que llega": el capitán que publicó ve
+  todos los desafíos y decide contra quién juega.
+- Al aceptar uno, **ese equipo queda como rival y los demás desafíos
+  pendientes pasan a `rechazado`**.
+- Dos aceptaciones a la vez (del mismo desafío o de dos distintos): gana una
+  y la otra recibe 409. Lo garantiza el bloqueo del partido y, como última
+  defensa, el índice único de la base.
+- Un equipo no puede desafiar dos veces el mismo partido mientras su desafío
+  esté pendiente o aceptado (409). Si lo retiró, o se lo rechazaron, **puede
+  volver a desafiar** (se reutiliza la misma fila).
+- Hasta 10 desafíos sin responder por partido (`MAXIMO_DESAFIOS_PENDIENTES`).
+- El capitán que desafió puede retirarlo mientras esté pendiente. El capitán
+  local puede rechazarlo.
+- **Si el rival se retira** (lo decide su capitán): el partido vuelve a
+  "buscando rival" y **se saca a los jugadores de ese equipo que estaban
+  anotados**. Los del equipo local quedan como estaban, y el equipo puede
+  recibir nuevos desafíos.
+
+### Cómo se asignan los jugadores de cada equipo (decisión que estaba abierta)
+
+- **Cada jugador se anota solo, con su equipo.** Nadie queda anotado
+  automáticamente y el capitán no elige quién juega: se anotan los primeros
+  que lo hacen, hasta completar la mitad del cupo.
+- Solo pueden anotarse los miembros `aceptado` del equipo local o del rival.
+  Cada participante queda registrado con el equipo por el que juega.
+- Mientras no hay rival, solo se anotan los del equipo local.
+- **Cada equipo aporta como máximo la mitad del cupo.** Lo impone la base (el
+  trigger), no solo la API.
+- Quien es miembro de los dos equipos juega para el **local**.
+- El partido pasa a `completo` cuando los dos equipos completaron su mitad;
+  si alguien se baja, vuelve a `abierto`.
+- "Mis partidos" incluye los partidos en los que juega uno de mis equipos,
+  aunque todavía no me haya anotado.
+
+### App
+
+- No se agregaron pestañas. La pestaña Partidos tiene cuatro vistas:
+  Abiertos (con un selector "Jugadores sueltos / Buscan rival"), Mis
+  partidos, Equipos e Invitaciones.
+- "Invitaciones" junta las de partidos y las de equipos, y el número sobre
+  la pestaña cuenta las dos.
+- "Buscar rival" se abre desde el detalle del equipo y usa el mismo
+  formulario que "Crear partido".
+- La búsqueda de jugadores es un componente compartido
+  (`BuscadorDeJugadores`) entre invitar a un partido e invitar a un equipo.
+
+### Pendientes
+
+- **Cerrar un equipo** y traspasar la capitanía (hoy el capitán no puede
+  irse ni dejar a otro a cargo).
+- Renombrar un equipo.
+- Notificaciones: te invitan a un equipo, desafían a tu partido, aceptan o
+  rechazan tu desafío, el rival se retira.
+- Que el capitán elija quién juega cuando el equipo tiene más jugadores que
+  lugares.
+- Invitar a un equipo entero a un partido privado.
+- Dos partidos de un mismo equipo que se superponen sin empezar a la misma
+  hora no se detectan.
+- Los jugadores de un equipo no reciben aviso de que su equipo tiene un
+  partido: lo ven en "Mis partidos".

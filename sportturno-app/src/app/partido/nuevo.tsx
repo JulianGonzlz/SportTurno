@@ -1,17 +1,19 @@
-import { useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { listarCanchas, obtenerHorarios, type Deporte } from '@/api/canchas';
+import { obtenerEquipo, type Equipo } from '@/api/equipos';
 import { crearPartido, type Nivel, type Visibilidad } from '@/api/partidos';
 import { colores } from '@/colores';
-import { Cargando, MensajeError } from '@/componentes/Estados';
+import { Cargando, MensajeError, MensajeVacio } from '@/componentes/Estados';
 import { BotonPrimario, Campo, ContenedorFormulario, ErrorFormulario, Opciones } from '@/componentes/Formulario';
 import { PedirSesion } from '@/componentes/PedirSesion';
 import { SelectorDia } from '@/componentes/SelectorDia';
 import { useSesion } from '@/contexto/Sesion';
 import { useCarga } from '@/hooks/useCarga';
 import { horaDeTurno, proximosDias } from '@/utilidades/fechas';
+import { nombreDeporte } from '@/utilidades/formato';
 
 const DIAS_DEL_SELECTOR = 14;
 // Los mismos límites que valida la API (partidos.esquemas.ts).
@@ -35,9 +37,12 @@ const NIVELES: { texto: string; valor: Nivel | null }[] = [
   { texto: 'Avanzado', valor: 'avanzado' },
 ];
 
-// Pantalla "Crear partido". Sin sesión pide iniciar sesión; al terminar, el
-// login vuelve acá y aparece el formulario.
+// Esta pantalla sirve para dos cosas, según cómo se abra:
+// - /partido/nuevo             -> "Crear partido" de jugadores sueltos
+// - /partido/nuevo?equipoId=3  -> "Buscar rival" con el equipo 3 (soy su capitán)
+// Sin sesión pide iniciar sesión; al terminar, el login vuelve acá.
 export default function PantallaNuevoPartido() {
+  const { equipoId } = useLocalSearchParams<{ equipoId?: string }>();
   const { usuario, restaurando, errorAlRestaurar, reintentarRestaurar } = useSesion();
 
   if (restaurando) return <Cargando />;
@@ -45,15 +50,42 @@ export default function PantallaNuevoPartido() {
   if (!usuario) {
     return <PedirSesion titulo="Crear un partido" texto="Para armar un partido necesitás una cuenta." />;
   }
-  return <Formulario />;
+
+  if (equipoId) {
+    return (
+      <>
+        <Stack.Screen options={{ title: 'Buscar rival' }} />
+        <ConEquipo equipoId={equipoId} />
+      </>
+    );
+  }
+  return <Formulario equipo={null} />;
+}
+
+// Para "Buscar rival" primero se pide el equipo: de él salen el deporte y el
+// nombre, y hay que confirmar que quien entra es su capitán.
+function ConEquipo({ equipoId }: { equipoId: string }) {
+  const cargar = useCallback(() => obtenerEquipo(equipoId), [equipoId]);
+  const { datos, cargando, error, reintentar } = useCarga(cargar);
+
+  if (cargando) return <Cargando />;
+  if (error) return <MensajeError mensaje={error} onReintentar={reintentar} />;
+  if (!datos || !datos.yo.esCapitan) {
+    return <MensajeVacio texto="Solo el capitán de un equipo puede publicar que busca rival." />;
+  }
+  return <Formulario equipo={datos} />;
 }
 
 type Errores = { hora?: string; cupo?: string };
 
-function Formulario() {
+// "equipo" es null para un partido de jugadores sueltos; con un equipo, el
+// formulario publica un "busco rival" para ese equipo.
+function Formulario({ equipo }: { equipo: Equipo | null }) {
   const router = useRouter();
+  const entreEquipos = equipo !== null;
 
-  const [deporte, setDeporte] = useState<Deporte>('futbol');
+  // Entre equipos, el deporte es el del equipo y no se puede cambiar.
+  const [deporte, setDeporte] = useState<Deporte>(equipo?.deporte ?? 'futbol');
   const [visibilidad, setVisibilidad] = useState<Visibilidad>('publico');
   const [nivel, setNivel] = useState<Nivel | null>(null);
   // Los 14 días se calculan una sola vez, al abrir la pantalla.
@@ -88,6 +120,15 @@ function Formulario() {
   // cancha, el turno elegido antes ya no aparece y la elección queda sin efecto.
   const turnoElegido = turnosLibres.find((turno) => turno.inicio === inicioElegido) ?? null;
 
+  // El cupo que se va a usar: el escrito o, si está vacío, el de la cancha.
+  const cupoEscrito = cupo.trim() === '' ? null : Number(cupo.trim());
+  const cupoFinal = cupoEscrito ?? cancha?.cantidadJugadores ?? null;
+  // Entre equipos: ayuda del tipo "5 por equipo" mientras se escribe.
+  const ayudaPorEquipo =
+    entreEquipos && cupoFinal !== null && Number.isInteger(cupoFinal) && cupoFinal >= CUPO_MINIMO && cupoFinal % 2 === 0
+      ? `${cupoFinal / 2} por equipo`
+      : null;
+
   function cambiarDeporte(nuevo: Deporte) {
     setDeporte(nuevo);
     // Las canchas son de un solo deporte: la elegida deja de valer.
@@ -109,16 +150,17 @@ function Formulario() {
     }
 
     // Con cancha el cupo es opcional (se usa el de la cancha) y no puede superarlo.
-    const cupoNumero = Number(cupo.trim());
     const cupoTope = cancha ? Math.min(cancha.cantidadJugadores, CUPO_MAXIMO) : CUPO_MAXIMO;
-    if (cupo.trim() === '') {
-      if (!cancha) e.cupo = 'Decí cuántos jugadores son en total.';
-    } else if (!Number.isInteger(cupoNumero) || cupoNumero < CUPO_MINIMO || cupoNumero > cupoTope) {
+    if (cupoFinal === null) {
+      e.cupo = 'Decí cuántos jugadores son en total.';
+    } else if (!Number.isInteger(cupoFinal) || cupoFinal < CUPO_MINIMO || cupoFinal > cupoTope) {
       e.cupo = `Tiene que ser un número entre ${CUPO_MINIMO} y ${cupoTope}.`;
+    } else if (entreEquipos && cupoFinal % 2 !== 0) {
+      e.cupo = 'Tiene que ser un número par: cada equipo pone la mitad de los jugadores.';
     }
 
     setErrores(e);
-    if (Object.keys(e).length > 0) {
+    if (Object.keys(e).length > 0 || cupoFinal === null) {
       setErrorGeneral('Revisá los campos marcados.');
       return;
     }
@@ -126,15 +168,13 @@ function Formulario() {
     setEnviando(true);
     setErrorGeneral(null);
     try {
-      const creado = await crearPartido({
-        deporte,
-        visibilidad,
-        fechaHora,
-        cupoMaximo: cupo.trim() === '' ? undefined : cupoNumero,
-        nivel,
-        canchaId,
-      });
-      // replace y no push: así "atrás" vuelve a la lista y no a este formulario.
+      const creado = await crearPartido(
+        equipo
+          ? // "Busco rival": siempre público, y con el equipo que lo publica.
+            { modo: 'equipo_vs_equipo', equipoLocalId: equipo.id, deporte, fechaHora, cupoMaximo: cupoFinal, nivel, canchaId }
+          : { deporte, visibilidad, fechaHora, cupoMaximo: cupoFinal, nivel, canchaId },
+      );
+      // replace y no push: así "atrás" no vuelve a este formulario.
       router.replace({ pathname: '/partido/[id]', params: { id: creado.id } });
     } catch (err) {
       setErrorGeneral(err instanceof Error ? err.message : 'Ocurrió un error inesperado.');
@@ -149,14 +189,28 @@ function Formulario() {
 
   return (
     <ContenedorFormulario>
-      <Opciones titulo="Deporte" opciones={DEPORTES} valor={deporte} onCambiar={cambiarDeporte} />
+      {equipo ? (
+        <Text style={estilos.encabezado}>
+          {equipo.nombre} busca rival de {nombreDeporte(equipo.deporte).toLowerCase()}. Otros capitanes van a poder
+          desafiarte y vos elegís contra quién jugar.
+        </Text>
+      ) : (
+        <>
+          <Opciones titulo="Deporte" opciones={DEPORTES} valor={deporte} onCambiar={cambiarDeporte} />
 
-      <Opciones titulo="¿Quién lo puede ver?" opciones={VISIBILIDADES} valor={visibilidad} onCambiar={setVisibilidad} />
-      <Text style={estilos.nota}>
-        {visibilidad === 'publico'
-          ? 'Aparece en la lista de partidos y cualquiera con cuenta se puede anotar.'
-          : 'No aparece en la lista. Por ahora solo lo vas a ver vos: las invitaciones todavía no existen.'}
-      </Text>
+          <Opciones
+            titulo="¿Quién lo puede ver?"
+            opciones={VISIBILIDADES}
+            valor={visibilidad}
+            onCambiar={setVisibilidad}
+          />
+          <Text style={estilos.nota}>
+            {visibilidad === 'publico'
+              ? 'Aparece en la lista de partidos y cualquiera con cuenta se puede anotar.'
+              : 'No aparece en la lista. Lo ven solo las personas que invites o a las que les pases el código.'}
+          </Text>
+        </>
+      )}
 
       <Opciones titulo="Nivel" opciones={NIVELES} valor={nivel} onCambiar={setNivel} />
 
@@ -206,9 +260,8 @@ function Formulario() {
 
       <Campo
         titulo={
-          cancha
-            ? `Jugadores en total, contándote a vos (vacío = ${cancha.cantidadJugadores}, los de la cancha)`
-            : 'Jugadores en total, contándote a vos'
+          (entreEquipos ? 'Jugadores en total, sumando los dos equipos' : 'Jugadores en total, contándote a vos') +
+          (cancha ? ` (vacío = ${cancha.cantidadJugadores}, los de la cancha)` : '')
         }
         value={cupo}
         onChangeText={setCupo}
@@ -216,9 +269,13 @@ function Formulario() {
         placeholder={cancha ? String(cancha.cantidadJugadores) : '10'}
         error={errores.cupo}
       />
+      {ayudaPorEquipo ? <Text style={estilos.ayuda}>{ayudaPorEquipo}</Text> : null}
+      {entreEquipos && !ayudaPorEquipo ? (
+        <Text style={estilos.nota}>Tiene que ser un número par: cada equipo pone la mitad (10 son 5 por equipo).</Text>
+      ) : null}
 
       <ErrorFormulario mensaje={errorGeneral} />
-      <BotonPrimario texto="Crear partido" enviando={enviando} onPress={enviar} />
+      <BotonPrimario texto={entreEquipos ? 'Publicar que busco rival' : 'Crear partido'} enviando={enviando} onPress={enviar} />
     </ContenedorFormulario>
   );
 }
@@ -226,6 +283,8 @@ function Formulario() {
 const estilos = StyleSheet.create({
   campo: { gap: 6 },
   titulo: { fontSize: 14, color: colores.textoSuave },
+  encabezado: { fontSize: 15, color: colores.texto },
   nota: { fontSize: 13, color: colores.textoSuave, marginTop: -8 },
+  ayuda: { fontSize: 15, fontWeight: '600', color: colores.libre, marginTop: -8 },
   error: { fontSize: 13, color: colores.error },
 });
